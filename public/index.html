@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GigaChort Kandinsky — чат-генератор презентаций</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-theme="dark">
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="aurora-orb aurora-orb-left"></div>
+    <div class="aurora-orb aurora-orb-right"></div>
+    <div class="grid-glow"></div>
+  </div>
+
+  <div class="app-shell chat-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="settingsToggle" class="settings-toggle" type="button" aria-expanded="false" aria-controls="settingsDrawer">
+          <span class="svg-icon" data-icon="settings" aria-hidden="true"></span>
+          <span>Настройки</span>
+          <span class="svg-icon chevron" data-icon="chevron-down" aria-hidden="true"></span>
+        </button>
+
+        <div class="brand-lockup">
+          <div class="brand-mark"><span class="svg-icon" data-icon="wand" aria-hidden="true"></span></div>
+          <div>
+            <div class="eyebrow">GigaChort Kandinsky</div>
+            <h1>Новая презентация</h1>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="pipeline-chip" id="formStatusChip">Готово к запуску</div>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Переключить светлую или тёмную тему">
+          <span class="svg-icon theme-icon" data-icon="sun" aria-hidden="true"></span>
+        </button>
+      </div>
+    </header>
+
+    <aside id="settingsDrawer" class="settings-drawer" aria-hidden="true">
+      <div class="settings-drawer-head">
+        <div>
+          <div class="drawer-title"><span class="svg-icon" data-icon="sparkle" aria-hidden="true"></span>Расширенные параметры</div>
+          <p class="muted small">Все функциональные поля вынесены сюда. Основной экран остаётся чистым чатом.</p>
+        </div>
+        <button id="settingsClose" class="icon-button" type="button" aria-label="Закрыть настройки">
+          <span class="svg-icon" data-icon="x" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <form id="generatorForm" class="settings-form">
+        <details class="settings-group" open>
+          <summary><span><span class="group-icon svg-icon" data-icon="doc" aria-hidden="true"></span>Содержание</span><span class="svg-icon settings-arrow" data-icon="chevron-right" aria-hidden="true"></span></summary>
+          <div class="settings-group-body">
+            <label class="field field-full">
+              <span>Тема презентации</span>
+              <textarea id="topic" name="topic" rows="2" placeholder="Оставьте пустым, чтобы тема взялась из сообщения в чате"></textarea>
+              <div class="field-foot"><span class="muted small">Если заполнить это поле, оно переопределит тему из чата.</span><span class="muted small"><span id="topicCounter">0</span> символов</span></div>
+            </label>
+
+            <label class="field">
+              <span>Цель</span>
+              <input id="goal" name="goal" type="text" value="" placeholder="Оставьте пустым для значения по умолчанию" />
+              <div class="preset-row" data-target="goal">
+                <button type="button" class="preset-chip" data-value="деловой доклад">Доклад</button>
+                <button type="button" class="preset-chip" data-value="защита проекта">Защита проекта</button>
+                <button type="button" class="preset-chip" data-value="аналитический обзор">Обзор</button>
+              </div>
+            </label>
+
+            <label class="field field-full">
+              <span>Обязательные разделы</span>
+              <textarea id="requiredSections" name="requiredSections" rows="3" placeholder="Оставьте пустым, чтобы разделы извлекались из запроса или брались по умолчанию"></textarea>
+              <div class="preset-row" data-target="requiredSections" data-mode="append">
+                <button type="button" class="preset-chip" data-value="риски и ограничения">Риски</button>
+                <button type="button" class="preset-chip" data-value="ожидаемый эффект">Эффект</button>
+                <button type="button" class="preset-chip" data-value="практические выводы">Выводы</button>
+                <button type="button" class="preset-chip" data-value="следующие шаги">Следующие шаги</button>
+              </div>
+            </label>
+          </div>
+        </details>
+
+        <details class="settings-group">
+          <summary><span><span class="group-icon svg-icon" data-icon="search" aria-hidden="true"></span>RAG и документы</span><span class="svg-icon settings-arrow" data-icon="chevron-right" aria-hidden="true"></span></summary>
+          <div class="settings-group-body">
+            <label class="field switch-field">
+              <span>Использовать RAG</span>
+              <label class="toggle-row">
+                <input id="useRag" name="useRag" type="checkbox" checked />
+                <span>Подбирать контекст по загруженным документам</span>
+              </label>
+            </label>
+
+            <label class="field">
+              <span>Провайдер эмбеддингов</span>
+              <select id="ragEmbeddingProvider" name="ragEmbeddingProvider">
+                <option value="sentence_transformers" selected>Локальная модель</option>
+                <option value="gigachat">GigaChat по HTTP</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Модель эмбеддингов</span>
+              <input id="ragEmbeddingModel" name="ragEmbeddingModel" type="text" value="" placeholder="Оставьте пустым для значения по умолчанию" />
+            </label>
+
+            <label class="field field-full">
+              <span>Документы</span>
+              <input id="documents" name="documents" type="file" multiple />
+              <div class="upload-box" tabindex="0">
+                <span class="svg-icon" data-icon="upload" aria-hidden="true"></span>
+                <strong>Перетащите файлы сюда или нажмите для выбора</strong>
+                <div class="muted small">Поддерживаются txt, md, csv, json, docx, pdf</div>
+              </div>
+            </label>
+            <div id="filesList" class="files-list field-full"></div>
+
+            <button class="secondary-btn field-full" type="button" id="previewRagBtn">Предпросмотр RAG</button>
+          </div>
+        </details>
+
+        <details class="settings-group">
+          <summary><span><span class="group-icon svg-icon" data-icon="image" aria-hidden="true"></span>Изображения</span><span class="svg-icon settings-arrow" data-icon="chevron-right" aria-hidden="true"></span></summary>
+          <div class="settings-group-body">
+            <label class="field switch-field field-full">
+              <span>Изображения для слайдов</span>
+              <label class="toggle-row">
+                <input id="imageEnabled" name="imageEnabled" type="checkbox" />
+                <span>Добавлять изображения на слайды</span>
+              </label>
+            </label>
+
+            <label class="field">
+              <span>Режим изображений</span>
+              <select id="imageStyleMode" name="imageStyleMode">
+                <option value="editorial_realistic">Реалистичный editorial</option>
+                <option value="corporate_clean_illustration">Чистая корпоративная иллюстрация</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Покрытие изображениями</span>
+              <select id="imageSelectionMode" name="imageSelectionMode">
+                <option value="all_content">Картинки на все содержательные</option>
+                <option value="key_only">Картинки только на ключевые</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <details class="settings-group">
+          <summary><span><span class="group-icon svg-icon" data-icon="layers" aria-hidden="true"></span>Титульный слайд</span><span class="svg-icon settings-arrow" data-icon="chevron-right" aria-hidden="true"></span></summary>
+          <div class="settings-group-body">
+            <label class="field">
+              <span>Должность / руководитель</span>
+              <input id="position" name="position" type="text" value="" placeholder="По умолчанию: Руководитель проекта" />
+            </label>
+            <label class="field">
+              <span>Автор</span>
+              <input id="author" name="author" type="text" value="" placeholder="По умолчанию: Иванов И.И." />
+            </label>
+            <label class="field field-full">
+              <span>Поле доп. информации</span>
+              <textarea id="additionalInfo" name="additionalInfo" rows="2" placeholder="По умолчанию: Поле для доп. информации / Экз. № 1"></textarea>
+            </label>
+          </div>
+        </details>
+      </form>
+    </aside>
+
+    <main class="chat-workspace">
+      <section class="chat-panel" aria-label="Чат генерации презентации">
+        <div class="chat-panel-head">
+          <div>
+            <h2>Чат генерации</h2>
+            <p class="muted">Опишите презентацию обычным сообщением. Настройки сверху слева только уточняют поведение.</p>
+          </div>
+          <div class="status-pill"><span class="pulse-dot" id="statusDot"></span><span id="statusText">готово</span></div>
+        </div>
+
+        <div id="chatMessages" class="chat-messages" aria-live="polite">
+          <article class="message assistant-message">
+            <div class="message-avatar"><span class="svg-icon" data-icon="bot" aria-hidden="true"></span></div>
+            <div class="message-bubble">
+              Опишите презентацию одним сообщением: тема, аудитория, разделы, стиль, документы и изображения. Генерация, прогресс и ссылка на PPTX появятся прямо здесь.
+            </div>
+          </article>
+        </div>
+
+        <div id="ragResults" class="result-box empty-state visually-hidden">Пока нет результатов RAG.</div>
+        <div id="generationResult" class="result-box empty-state visually-hidden">Готовая презентация ещё не сформирована.</div>
+        <div id="generationProgress" class="generation-progress hidden" aria-live="polite">
+          <div id="generationProgressStage">Подготовка...</div>
+          <div id="generationProgressHint">Ожидаем ответ сервера...</div>
+          <div id="generationProgressPercent">0%</div>
+          <div class="generation-progress__bar"><div id="generationProgressFill" class="generation-progress__fill"></div></div>
+        </div>
+
+        <div class="chat-composer-wrap">
+          <label class="composer-label" for="request">Запрос пользователя</label>
+          <textarea id="request" name="request" rows="4" placeholder="Например: Сделай презентацию для руководства на 12 слайдов про внедрение ИИ в документооборот. Стиль официальный, разделы: риски, эффект, следующие шаги. Добавь изображения только на ключевые слайды."></textarea>
+          <div class="composer-bottom">
+            <div class="muted small composer-hint">
+              <span class="svg-icon" data-icon="paperclip" aria-hidden="true"></span>
+              Документы и параметры — в настройках. <span id="requestCounter">0</span> символов.
+            </div>
+            <button class="primary-btn" type="submit" id="generateBtn" form="generatorForm">
+              <span class="svg-icon" data-icon="send" aria-hidden="true"></span>
+              Сгенерировать PPTX
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

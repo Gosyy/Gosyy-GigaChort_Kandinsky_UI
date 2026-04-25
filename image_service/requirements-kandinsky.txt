@@ -1,0 +1,22 @@
+# Optional dependencies and structure for real Kandinsky 5 runtime
+#
+# This file is intentionally separate from image_service/requirements.txt.
+# The base file keeps the mock/API mode lightweight and fast to install.
+#
+# Real kandinsky5 mode follows the official quickstart for kandinskylab/kandinsky-5:
+#   1. clone the repo
+#   2. pip install -r requirements.txt inside the cloned repo
+#   3. download the models
+#   4. expose the repo on PYTHONPATH so `from kandinsky import get_T2I_pipeline` works
+#
+# These helper packages are safe to install in the service image even before the
+# full Kandinsky repo requirements are installed. The heavy stack (torch + repo
+# requirements) is installed conditionally by image_service/Dockerfile when
+# KANDINSKY_RUNTIME_PROFILE=kandinsky5.
+
+accelerate>=1.8,<2
+huggingface_hub>=0.34,<1
+omegaconf>=2.3,<3
+safetensors>=0.5,<1
+sentencepiece>=0.2,<1
+transformers>=4.55,<5

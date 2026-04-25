@@ -1,0 +1,25 @@
+node_modules/
+*.pptx
+*.log
+.env.local
+outputs/
+uploads/
+.rag_cache/
+__pycache__/
+*.pyc
+# image-service
+image_service_output/
+.venv*/
+
+# secrets / local runtime config
+.env
+.env.*
+!.env.example
+image_service/.env
+image_service/.env.*
+!image_service/.env.example
+
+# runtime artifacts
+image_service_output/
+*.tmp
+mnt/

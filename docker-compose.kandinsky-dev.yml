@@ -1,0 +1,7 @@
+services:
+  image-service:
+    environment:
+      PYTHONPATH: /opt/kandinsky-5:/srv/image-service
+    volumes:
+      - ./image_service_output:/srv/image-service-output
+      - ./vendor/kandinsky-5:/opt/kandinsky-5:ro

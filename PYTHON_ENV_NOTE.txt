@@ -1,0 +1,5 @@
+This archive is optimized for Python 3.10 via Dockerfile and .python-version.
+A Python 3.10 virtual environment could not be bundled from the current verification host because the host only provides Python 3.13.5.
+For target runtime, use:
+- Dockerfile (Node 20 + Python 3.10 multi-stage build), or
+- local Python 3.10 and run: python3.10 -m venv .venv && pip install -r requirements-rag.txt
