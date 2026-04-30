@@ -1,0 +1,895 @@
+diff --git a/.env.example b/.env.example
+index d0f125a..ca13e1f 100644
+--- a/.env.example
++++ b/.env.example
+@@ -21,6 +21,17 @@ LLM_MAX_RETRIES=4
+ LLM_RETRY_BASE_MS=1200
+ LLM_FORCE_NO_TOOLS=true
+ LLM_PROTOCOL=openai
++LLM_MODELS_URL=
++LLM_MODELS_PATH=/models
++
++# Автоматический прогрев Ollama/OpenAI-compatible LLM после старта app.
++# В Docker Compose по умолчанию включён через OLLAMA_WARMUP_ON_START=true,
++# чтобы первая пользовательская генерация не ждала загрузку модели в память.
++OLLAMA_WARMUP_ON_START=false
++OLLAMA_WARMUP_TIMEOUT_MS=120000
++OLLAMA_WARMUP_MODEL=
++OLLAMA_WARMUP_PROMPT=Ответь одним словом: ok
++OLLAMA_WARMUP_MAX_TOKENS=8
+ 
+ # --------------------------------------------------
+ # Semantic RAG / embeddings
+@@ -29,7 +40,7 @@ LLM_PROTOCOL=openai
+ # - gigachat              -> HTTP endpoint эмбеддингов по IP/внутреннему URL
+ # --------------------------------------------------
+ RAG_EMBEDDING_PROVIDER=sentence_transformers
+-RAG_EMBEDDING_MODEL=/opt/models/paraphrase-multilingual-MiniLM-L12-v2
++RAG_EMBEDDING_MODEL=/app/models/paraphrase-multilingual-MiniLM-L12-v2
+ RAG_FALLBACK_KEYWORD=true
+ HF_HUB_OFFLINE=1
+ TRANSFORMERS_OFFLINE=1
+diff --git a/.gitignore b/.gitignore
+index 7187e6e..a117451 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -10,3 +10,16 @@ __pycache__/
+ # image-service
+ image_service_output/
+ .venv*/
++
++# secrets / local runtime config
++.env
++.env.*
++!.env.example
++image_service/.env
++image_service/.env.*
++!image_service/.env.example
++
++# runtime artifacts
++image_service_output/
++*.tmp
++mnt/
+diff --git a/FIX_PLAN.md b/FIX_PLAN.md
+new file mode 100644
+index 0000000..4d1b1cf
+--- /dev/null
++++ b/FIX_PLAN.md
+@@ -0,0 +1,205 @@
++# План исправления проблем проекта GigaGlavk/Kandinsky
++
++## Цель
++
++Довести текущий deployment на Ubuntu 24.04 до стабильного тестового/закрытого серверного режима, а затем подготовить безопасный production-режим.
++
++## P0 — немедленно, до публичного доступа
++
++### 1. Секреты и `.env`
++
++**Проблема:** в рабочий архив попали реальные `.env` и токены.
++
++**Действия:**
++
++1. Отозвать старые API-токены.
++2. Выпустить новые токены.
++3. Удалить реальные `.env` из git index:
++
++```bash
++git rm --cached .env 2>/dev/null || true
++git rm --cached image_service/.env 2>/dev/null || true
++```
++
++4. Хранить в репозитории только `.env.example`.
++5. Архив для передачи собирать через:
++
++```bash
++git archive --format=zip -o gigaglavk_clean.zip HEAD
++```
++
++**Критерий готовности:** `git status --short` не показывает `.env`, токены отсутствуют в репозитории и архивах.
++
++---
++
++### 2. Ollama/LLM connectivity и автоматический прогрев
++
++**Проблема:** первая генерация может падать или зависать из-за холодной загрузки модели Ollama; в логах уже были `fetch failed`, `timeout_llm_http_90000ms`, worker timeout.
++
++**Действия:**
++
++1. Использовать OpenAI-compatible endpoint Ollama:
++
++```env
++LLM_BASE_URL=http://host.docker.internal:11434/v1
++LLM_CHAT_PATH=/chat/completions
++LLM_MODEL=qwen2.5:3b
++LLM_PROTOCOL=openai
++```
++
++2. Включить прогрев:
++
++```env
++OLLAMA_WARMUP_ON_START=true
++OLLAMA_WARMUP_TIMEOUT_MS=120000
++OLLAMA_WARMUP_MAX_TOKENS=8
++```
++
++3. Проверить из контейнера app:
++
++```bash
++docker exec -it gigaglavk_app sh -lc 'curl -fsS http://host.docker.internal:11434/v1/models && echo'
++```
++
++4. Проверить API прогрева:
++
++```bash
++curl -fsS http://127.0.0.1:8081/api/ollama/warmup/status | jq .
++curl -fsS -X POST http://127.0.0.1:8081/api/ollama/warmup \
++  -H 'Content-Type: application/json' \
++  -d '{"mode":"manual"}' | jq .
++```
++
++**Критерий готовности:** `/api/health` показывает `ollamaWarmup.warmupDone=true`, первая пользовательская генерация не тратит время на холодную загрузку модели.
++
++---
++
++### 3. RAG model path
++
++**Проблема:** `.env.example` раньше указывал `/opt/models/...`, а Docker preload использует `/app/models/...`.
++
++**Действия:**
++
++```env
++RAG_EMBEDDING_PROVIDER=sentence_transformers
++RAG_EMBEDDING_MODEL=/app/models/paraphrase-multilingual-MiniLM-L12-v2
++```
++
++Пересборка:
++
++```bash
++PRELOAD_EMBEDDING_MODEL=true docker compose -f docker-compose.build.yml build app
++docker compose up -d --build
++```
++
++**Критерий готовности:** RAG не уходит в fallback из-за `model not found`.
++
++---
++
++### 4. Закрыть image-service наружу
++
++**Проблема:** image-service публикует `8091:8091`; если сервер доступен из интернета, endpoint генерации изображений открыт без auth.
++
++**Действия для тестового закрытого сервера:**
++
++```yaml
++ports:
++  - "127.0.0.1:8091:8091"
++```
++
++**Действия для production:** убрать `ports` и оставить только внутренний Docker network:
++
++```yaml
++expose:
++  - "8091"
++```
++
++**Критерий готовности:** снаружи сервера порт 8091 недоступен.
++
++---
++
++### 5. Multi-user access
++
++**Проблема:** `x-user-id`, query `userId` и body `userId` можно подделать.
++
++**Минимальный безопасный патч:**
++
++1. При создании job генерировать `accessToken`.
++2. Для `/status`, `/download`, `/cancel` требовать `requestId + accessToken`.
++3. Проверять токен через HMAC:
++
++```text
++HMAC(APP_SECRET, requestId + ':' + ownerId + ':' + createdAt)
++```
++
++**Production-вариант:** JWT/session cookie/reverse-proxy auth.
++
++**Критерий готовности:** чужой `userId` не даёт доступ к чужому job.
++
++---
++
++## P1 — стабилизация runtime
++
++### 6. Worker timeout
++
++**Проблема:** генерация с LLM+RAG+image может занимать больше текущего лимита.
++
++**Действия:**
++
++```env
++LLM_TIMEOUT_MS=600000
++LLM_MAX_RETRIES=2
++GENERATION_WORKER_TIMEOUT_MS=1800000
++GENERATION_WORKER_CONCURRENCY=1
++```
++
++**Критерий готовности:** длинная генерация завершается job status `completed`, а не `failed/interrupted`.
++
++---
++
++### 7. Healthcheck image-service
++
++**Проблема:** HTTP 200 от `/readyz` не всегда означает реальную готовность модели.
++
++**Действия:** проверять JSON `ready === true`, а не только status code.
++
++**Критерий готовности:** container health становится `healthy` только после фактической готовности сервиса.
++
++---
++
++### 8. Upload hardening
++
++**Проблема:** есть limits, но нет строгого whitelist по расширениям/mime/magic bytes.
++
++**Действия:**
++
++1. Разрешить только нужные форматы: `.pdf`, `.txt`, `.md`, `.docx`, `.csv`, `.json`.
++2. Добавить MIME/magic-byte проверку.
++3. На reverse proxy поставить `client_max_body_size`.
++
++**Критерий готовности:** исполняемые/опасные файлы не принимаются upload endpoint'ом.
++
++---
++
++## P2 — production hardening
++
++### 9. TLS verify
++
++Для теста `LLM_VERIFY_SSL=false` допустим, но не должен попадать в production. Следующий production-патч должен убрать глобальное изменение `NODE_TLS_REJECT_UNAUTHORIZED=0` и заменить его на scoped HTTPS agent для конкретного LLM-клиента.
++
++### 10. Dependency update
++
++Планово обновить `multer` до 2.x и прогнать upload-тесты.
++
++### 11. Clean release artifact
++
++Собирать релиз только из tracked files, не zip'ом всей рабочей директории.
++
++### 12. Observability
++
++Минимум:
++
++- structured JSON logs уже есть;
++- добавить request id в HTTP logs;
++- добавить отдельные события: `llm_request_started`, `llm_request_completed`, `llm_request_failed`, `worker_timeout`, `rag_backend_selected`;
++- по необходимости добавить Prometheus/Grafana/Sentry.
+diff --git a/config.js b/config.js
+index 0c1e6b1..8d2322c 100644
+--- a/config.js
++++ b/config.js
+@@ -65,6 +65,15 @@ const CONFIG = {
+     verifySsl: envBool('LLM_VERIFY_SSL', true),
+     forceNoTools: envBool('LLM_FORCE_NO_TOOLS', true),
+     protocol: env('LLM_PROTOCOL', 'openai').toLowerCase(),
++    modelsUrl: env('LLM_MODELS_URL', ''),
++    modelsPath: env('LLM_MODELS_PATH', '/models'),
++    warmup: {
++      onStart: envBool('OLLAMA_WARMUP_ON_START', false),
++      timeoutMs: envNumber('OLLAMA_WARMUP_TIMEOUT_MS', 120000, { min: 5000, max: 600000 }),
++      model: env('OLLAMA_WARMUP_MODEL', '') || env('LLM_MODEL', ''),
++      prompt: env('OLLAMA_WARMUP_PROMPT', 'Ответь одним словом: ok'),
++      maxTokens: envNumber('OLLAMA_WARMUP_MAX_TOKENS', 8, { min: 1, max: 64 }),
++    },
+   },
+   rag: {
+     backend: env('RAG_BACKEND', ''),
+@@ -143,6 +152,14 @@ function getSafeRuntimeConfig() {
+       model: CONFIG.llm.model || '(auto)',
+       protocol: CONFIG.llm.protocol,
+       verifySsl: CONFIG.llm.verifySsl,
++      modelsUrl: CONFIG.llm.modelsUrl || '(auto)',
++      modelsPath: CONFIG.llm.modelsPath,
++      warmup: {
++        onStart: CONFIG.llm.warmup.onStart,
++        timeoutMs: CONFIG.llm.warmup.timeoutMs,
++        model: CONFIG.llm.warmup.model || CONFIG.llm.model || '(auto)',
++        maxTokens: CONFIG.llm.warmup.maxTokens,
++      },
+     },
+     rag: {
+       backend: CONFIG.rag.backend || 'auto',
+diff --git a/docker-compose.yml b/docker-compose.yml
+index d680269..ba1888d 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -17,6 +17,13 @@ services:
+       GENERATION_WORKER_TIMEOUT_MS: ${GENERATION_WORKER_TIMEOUT_MS:-900000}
+       RAG_PYTHON_BIN: python3
+       RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-/app/models/paraphrase-multilingual-MiniLM-L12-v2}
++      OLLAMA_WARMUP_ON_START: ${OLLAMA_WARMUP_ON_START:-true}
++      OLLAMA_WARMUP_TIMEOUT_MS: ${OLLAMA_WARMUP_TIMEOUT_MS:-120000}
++      OLLAMA_WARMUP_MODEL: ${OLLAMA_WARMUP_MODEL:-}
++      OLLAMA_WARMUP_PROMPT: ${OLLAMA_WARMUP_PROMPT:-Ответь одним словом: ok}
++      OLLAMA_WARMUP_MAX_TOKENS: ${OLLAMA_WARMUP_MAX_TOKENS:-8}
++    extra_hosts:
++      - "host.docker.internal:host-gateway"
+     ports:
+       - "8081:8081"
+     volumes:
+diff --git a/ollama-warmup.js b/ollama-warmup.js
+new file mode 100644
+index 0000000..9da7727
+--- /dev/null
++++ b/ollama-warmup.js
+@@ -0,0 +1,348 @@
++const { CONFIG } = require('./config');
++
++function ensureLogger(logger) {
++  if (logger && typeof logger.info === 'function' && typeof logger.warn === 'function' && typeof logger.error === 'function') {
++    return logger;
++  }
++  return {
++    debug() {},
++    info() {},
++    warn() {},
++    error() {},
++  };
++}
++
++function sleep(ms) {
++  return new Promise((resolve) => setTimeout(resolve, ms));
++}
++
++function normalizePath(value, fallback) {
++  const raw = String(value || fallback || '').trim();
++  if (!raw) return '';
++  return raw.startsWith('/') ? raw : `/${raw}`;
++}
++
++function normalizeBaseUrl(value) {
++  return String(value || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '');
++}
++
++function resolveModelName(value) {
++  const candidate = String(value ?? '').trim();
++  if (!candidate) return '';
++  const normalized = candidate.toLowerCase();
++  if (candidate === '.' || normalized === 'auto') return '';
++  return candidate;
++}
++
++function buildLlmHeaders(llm = {}) {
++  const headers = {
++    'Content-Type': 'application/json',
++    Accept: 'application/json',
++  };
++
++  if (llm.hostHeader) headers.Host = llm.hostHeader;
++
++  if (llm.apiKey) {
++    const authHeaderName = llm.authHeaderName || 'Authorization';
++    const authScheme = llm.authScheme || 'Bearer';
++    headers[authHeaderName] = authScheme ? `${authScheme} ${llm.apiKey}` : llm.apiKey;
++  }
++
++  if (llm.extraHeadersJson) {
++    try {
++      const parsed = JSON.parse(llm.extraHeadersJson);
++      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) Object.assign(headers, parsed);
++    } catch {
++      // Optional diagnostic headers must not break startup warmup.
++    }
++  }
++
++  return headers;
++}
++
++function buildOpenAiUrls(llm = {}) {
++  const baseUrl = normalizeBaseUrl(llm.baseUrl);
++  const chatPath = normalizePath(llm.chatPath, '/chat/completions');
++  const chatUrl = String(llm.chatUrl || `${baseUrl}${chatPath}`).trim();
++
++  if (llm.modelsUrl) {
++    return { baseUrl, chatUrl, modelsUrl: String(llm.modelsUrl).trim() };
++  }
++
++  const modelsPath = normalizePath(llm.modelsPath, '/models');
++  return { baseUrl, chatUrl, modelsUrl: `${baseUrl}${modelsPath}` };
++}
++
++function readTextSnippet(value, max = 500) {
++  return String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
++}
++
++async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000, label = 'ollama_warmup') {
++  const controller = new AbortController();
++  const timer = setTimeout(() => controller.abort(new Error(`timeout_${label}_${timeoutMs}ms`)), timeoutMs);
++  try {
++    const response = await fetch(url, { ...init, signal: controller.signal });
++    const text = await response.text();
++    let body = null;
++    if (text) {
++      try {
++        body = JSON.parse(text);
++      } catch {
++        body = { raw: readTextSnippet(text) };
++      }
++    }
++    return { response, text, body };
++  } finally {
++    clearTimeout(timer);
++  }
++}
++
++async function checkOllamaHealth({ config = CONFIG, logger } = {}) {
++  const activeLogger = ensureLogger(logger);
++  const llm = config?.llm || {};
++  const warmup = llm?.warmup || {};
++  const timeoutMs = Number(warmup.timeoutMs || 30000) || 30000;
++  const urls = buildOpenAiUrls(llm);
++  const headers = buildLlmHeaders(llm);
++
++  try {
++    const { response, text, body } = await fetchJsonWithTimeout(urls.modelsUrl, {
++      method: 'GET',
++      headers: { Accept: 'application/json', ...(headers.Authorization ? { Authorization: headers.Authorization } : {}) },
++    }, timeoutMs, 'ollama_models');
++
++    const ok = response.ok;
++    const models = Array.isArray(body?.data)
++      ? body.data.map((item) => item?.id).filter(Boolean)
++      : Array.isArray(body?.models)
++        ? body.models.map((item) => item?.name || item?.model).filter(Boolean)
++        : [];
++
++    return {
++      ok,
++      ready: ok,
++      status: response.status,
++      modelsUrl: urls.modelsUrl,
++      model: resolveModelName(warmup.model || llm.model),
++      models,
++      raw: ok ? undefined : readTextSnippet(text),
++    };
++  } catch (error) {
++    const message = error?.message || String(error);
++    activeLogger.warn('ollama_health_check_failed', { error: message, modelsUrl: urls.modelsUrl });
++    return {
++      ok: false,
++      ready: false,
++      modelsUrl: urls.modelsUrl,
++      model: resolveModelName(warmup.model || llm.model),
++      error: message,
++    };
++  }
++}
++
++async function warmupOllamaProvider({ config = CONFIG, logger, mode = 'manual', prompt, model } = {}) {
++  const activeLogger = ensureLogger(logger);
++  const llm = config?.llm || {};
++  const warmup = llm?.warmup || {};
++  const timeoutMs = Number(warmup.timeoutMs || 30000) || 30000;
++  const urls = buildOpenAiUrls(llm);
++  const started = Date.now();
++  const resolvedModel = resolveModelName(model || warmup.model || llm.model);
++  const warmupPrompt = String(prompt || warmup.prompt || 'Ответь одним словом: ok').trim();
++  const maxTokens = Number(warmup.maxTokens || 8) || 8;
++
++  const body = {
++    ...(resolvedModel ? { model: resolvedModel } : {}),
++    stream: false,
++    temperature: 0,
++    max_tokens: maxTokens,
++    messages: [
++      { role: 'system', content: 'You are a warmup request. Answer briefly.' },
++      { role: 'user', content: warmupPrompt },
++    ],
++  };
++
++  activeLogger.info('ollama_warmup_request_started', {
++    mode,
++    chatUrl: urls.chatUrl,
++    model: resolvedModel || '(auto)',
++    timeoutMs,
++  });
++
++  const { response, text, body: responseBody } = await fetchJsonWithTimeout(urls.chatUrl, {
++    method: 'POST',
++    headers: buildLlmHeaders(llm),
++    body: JSON.stringify(body),
++  }, timeoutMs, 'ollama_chat');
++
++  if (!response.ok) {
++    throw new Error(`Ollama warmup HTTP ${response.status}: ${readTextSnippet(text)}`);
++  }
++
++  const responseText =
++    responseBody?.choices?.[0]?.message?.content ||
++    responseBody?.choices?.[0]?.text ||
++    responseBody?.message?.content ||
++    responseBody?.response ||
++    '';
++
++  const durationMs = Date.now() - started;
++  return {
++    ok: true,
++    warmed: true,
++    mode,
++    durationMs,
++    chatUrl: urls.chatUrl,
++    model: resolvedModel || '(auto)',
++    responsePreview: readTextSnippet(responseText, 160),
++  };
++}
++
++function createOllamaWarmupManager({
++  config = CONFIG,
++  logger,
++  providerWarmup = warmupOllamaProvider,
++  providerHealth = checkOllamaHealth,
++} = {}) {
++  const activeLogger = ensureLogger(logger);
++  const state = {
++    configured: Boolean(config?.llm?.warmup?.onStart),
++    startupAttempted: false,
++    inProgress: false,
++    warmupDone: false,
++    lastMode: null,
++    lastStartedAt: null,
++    lastCompletedAt: null,
++    lastDurationMs: null,
++    lastError: null,
++    providerHealth: null,
++    providerReady: null,
++  };
++
++  let activePromise = null;
++
++  async function checkProviderHealth() {
++    if (typeof providerHealth !== 'function') return null;
++    try {
++      const health = await providerHealth({ config, logger: activeLogger });
++      state.providerHealth = health && typeof health === 'object' ? { ...health } : null;
++      state.providerReady = Boolean(health?.ready ?? health?.ok);
++      return state.providerHealth;
++    } catch (error) {
++      state.providerHealth = {
++        ok: false,
++        ready: false,
++        error: error?.message || String(error),
++      };
++      state.providerReady = false;
++      activeLogger.warn('ollama_warmup_health_check_failed', { error: error?.message || String(error) });
++      return state.providerHealth;
++    }
++  }
++
++  async function runWarmup({ mode = 'manual', prompt, model, force = false } = {}) {
++    if (activePromise && !force) return activePromise;
++    if (typeof providerWarmup !== 'function') throw new Error('providerWarmup is not available');
++
++    activePromise = (async () => {
++      state.inProgress = true;
++      state.lastMode = String(mode || 'manual');
++      state.lastStartedAt = new Date().toISOString();
++      state.lastCompletedAt = null;
++      state.lastDurationMs = null;
++      state.lastError = null;
++
++      await checkProviderHealth();
++
++      try {
++        const result = await providerWarmup({
++          config,
++          logger: activeLogger,
++          mode: state.lastMode,
++          prompt,
++          model,
++        });
++        state.warmupDone = Boolean(result?.warmed ?? result?.ok);
++        state.lastCompletedAt = new Date().toISOString();
++        state.lastDurationMs = Number(result?.durationMs || 0) || null;
++        state.lastError = null;
++        activeLogger.info('ollama_warmup_completed', {
++          mode: state.lastMode,
++          durationMs: state.lastDurationMs,
++          providerReady: state.providerReady,
++          model: result?.model || config?.llm?.model || '(auto)',
++        });
++        return {
++          ok: true,
++          ...getState(),
++          response: result,
++        };
++      } catch (error) {
++        state.warmupDone = false;
++        state.lastCompletedAt = new Date().toISOString();
++        state.lastDurationMs = null;
++        state.lastError = error?.message || String(error);
++        activeLogger.warn('ollama_warmup_failed', {
++          mode: state.lastMode,
++          error: state.lastError,
++        });
++        return {
++          ok: false,
++          ...getState(),
++          error: state.lastError,
++        };
++      } finally {
++        state.inProgress = false;
++        activePromise = null;
++      }
++    })();
++
++    return activePromise;
++  }
++
++  async function startStartupWarmup() {
++    state.startupAttempted = true;
++    if (!config?.llm?.warmup?.onStart) {
++      activeLogger.info('ollama_warmup_skipped', { reason: 'disabled_by_config' });
++      return {
++        ok: true,
++        skipped: true,
++        reason: 'disabled_by_config',
++        ...getState(),
++      };
++    }
++    return runWarmup({ mode: 'startup' });
++  }
++
++  function getState() {
++    return {
++      configured: state.configured,
++      startupAttempted: state.startupAttempted,
++      inProgress: state.inProgress,
++      warmupDone: state.warmupDone,
++      lastMode: state.lastMode,
++      lastStartedAt: state.lastStartedAt,
++      lastCompletedAt: state.lastCompletedAt,
++      lastDurationMs: state.lastDurationMs,
++      lastError: state.lastError,
++      providerReady: state.providerReady,
++      providerHealth: state.providerHealth,
++    };
++  }
++
++  return {
++    checkProviderHealth,
++    runWarmup,
++    startStartupWarmup,
++    getState,
++  };
++}
++
++module.exports = {
++  createOllamaWarmupManager,
++  checkOllamaHealth,
++  warmupOllamaProvider,
++  buildOpenAiUrls,
++  buildLlmHeaders,
++  resolveModelName,
++};
+diff --git a/package.json b/package.json
+index bef36bb..e95e0b3 100644
+--- a/package.json
++++ b/package.json
+@@ -12,7 +12,7 @@
+     "test:parser": "node tests/test-request-options.js",
+     "test:image-config": "node tests/test-image-config.js",
+     "test:helpers": "node tests/test-generate-helpers.mjs",
+-    "test:smoke": "node tests/test-request-options.js && node tests/test-image-config.js && node tests/test-ui-image-options.js && node tests/test-server-image-options.js && node tests/test-image-selection-policy.js && node tests/test-image-prompt-builder.js && node tests/test-image-provider-kandinsky.js && node tests/test-image-cache.js && node tests/test-image-cache-integration.js && node tests/test-image-postprocess.js && node tests/test-image-layouts.js && node tests/test-image-orchestrator.js && node tests/test-image-progress.js && node tests/test-image-diagnostics.js && node tests/test-generator-image-render.js && node tests/test-server-persistence.js && node tests/test-generate-helpers.mjs && node tests/test-rag-fallback.mjs && node tests/test-rag-policy.mjs && node tests/test-image-warmup.js && node tests/test-multi-user-policy.js && node tests/test-job-manager-multi-user.js && node tests/test-image-global-semaphore.js && node tests/test-docker-smoke-check.js && node tests/test-compose-modes.js && npm run test:deployment-docs && npm run test:kandinsky-docker-preload && npm run test:kandinsky-weights-modes && npm run test:kandinsky-bind-mounts && npm run test:kandinsky-offline-bundle && npm run test:kandinsky-offline-compose && npm run test:kandinsky-offline-smoke-check",
++    "test:smoke": "node tests/test-request-options.js && node tests/test-image-config.js && node tests/test-ui-image-options.js && node tests/test-server-image-options.js && node tests/test-image-selection-policy.js && node tests/test-image-prompt-builder.js && node tests/test-image-provider-kandinsky.js && node tests/test-image-cache.js && node tests/test-image-cache-integration.js && node tests/test-image-postprocess.js && node tests/test-image-layouts.js && node tests/test-image-orchestrator.js && node tests/test-image-progress.js && node tests/test-image-diagnostics.js && node tests/test-generator-image-render.js && node tests/test-server-persistence.js && node tests/test-generate-helpers.mjs && node tests/test-rag-fallback.mjs && node tests/test-rag-policy.mjs && node tests/test-image-warmup.js && npm run test:ollama-warmup && node tests/test-multi-user-policy.js && node tests/test-job-manager-multi-user.js && node tests/test-image-global-semaphore.js && node tests/test-docker-smoke-check.js && node tests/test-compose-modes.js && npm run test:deployment-docs && npm run test:kandinsky-docker-preload && npm run test:kandinsky-weights-modes && npm run test:kandinsky-bind-mounts && npm run test:kandinsky-offline-bundle && npm run test:kandinsky-offline-compose && npm run test:kandinsky-offline-smoke-check",
+     "cleanup": "node scripts/cleanup-old-files.mjs",
+     "test:rag": "node tests/test-rag-fallback.mjs && node tests/test-rag-policy.mjs",
+     "test:pipeline": "node tests/test-pipeline.mjs",
+@@ -43,7 +43,8 @@
+     "test:kandinsky-bind-mounts": "node tests/test-kandinsky-bind-mounts.js",
+     "test:kandinsky-offline-bundle": "node tests/test-kandinsky-offline-bundle.js",
+     "test:kandinsky-offline-compose": "node tests/test-kandinsky-offline-compose.js",
+-    "test:kandinsky-offline-smoke-check": "node tests/test-kandinsky-offline-smoke-check.js"
++    "test:kandinsky-offline-smoke-check": "node tests/test-kandinsky-offline-smoke-check.js",
++    "test:ollama-warmup": "node tests/test-ollama-warmup.js"
+   },
+   "dependencies": {
+     "express": "^4.21.2",
+diff --git a/server.js b/server.js
+index 25ffc63..6b832fc 100644
+--- a/server.js
++++ b/server.js
+@@ -10,6 +10,7 @@ const { retrieveRelevantChunks, retrieveRelevantChunksForQueries } = require('./
+ const { collectGenerationOptionsFromBody } = require('./generation-options');
+ const { JobManager } = require('./job-manager');
+ const { createImageWarmupManager } = require('./image-warmup');
++const { createOllamaWarmupManager } = require('./ollama-warmup');
+ const { resolveRequestIdentity, assertJobOwnership, buildOwnedApiUrl } = require('./multi-user-policy');
+ 
+ const app = express();
+@@ -38,6 +39,11 @@ const imageWarmupManager = createImageWarmupManager({
+   logger: baseLogger.child({ component: 'image-warmup' }),
+ });
+ 
++const ollamaWarmupManager = createOllamaWarmupManager({
++  config: CONFIG,
++  logger: baseLogger.child({ component: 'ollama-warmup' }),
++});
++
+ function sanitizeResolvedOptions(options) {
+   return {
+     ...options,
+@@ -120,7 +126,15 @@ function ensureJobAccess(job, identity) {
+ }
+ 
+ app.get('/api/health', async (req, res) => {
+-  res.json({ ok: true, service: 'gigaglavk_offline', config: getSafeRuntimeConfig(), runtime: { node: process.version }, queue: jobManager.metrics(), imageWarmup: imageWarmupManager.getState() });
++  res.json({
++    ok: true,
++    service: 'gigaglavk_offline',
++    config: getSafeRuntimeConfig(),
++    runtime: { node: process.version },
++    queue: jobManager.metrics(),
++    imageWarmup: imageWarmupManager.getState(),
++    ollamaWarmup: ollamaWarmupManager.getState(),
++  });
+ });
+ 
+ app.get('/api/image/warmup/status', async (req, res) => {
+@@ -141,6 +155,25 @@ app.post('/api/image/warmup', async (req, res) => {
+   }
+ });
+ 
++app.get('/api/ollama/warmup/status', async (req, res) => {
++  res.json({ ok: true, ollamaWarmup: ollamaWarmupManager.getState() });
++});
++
++app.post('/api/ollama/warmup', async (req, res) => {
++  try {
++    const body = req.body || {};
++    const result = await ollamaWarmupManager.runWarmup({
++      mode: body.mode || 'manual',
++      prompt: body.prompt,
++      model: body.model,
++      force: body.force === true,
++    });
++    res.json({ ok: Boolean(result?.ok), ollamaWarmup: result });
++  } catch (error) {
++    sendApiError(res, error, 'Не удалось выполнить прогрев Ollama');
++  }
++});
++
+ app.get('/api/generate/status/:requestId', async (req, res) => {
+   const requestId = req.params.requestId;
+   const job = await jobManager.getJob(requestId);
+@@ -322,6 +355,9 @@ async function startServer() {
+       });
+     });
+     setImmediate(() => {
++      ollamaWarmupManager.startStartupWarmup().catch((error) => {
++        baseLogger.warn('ollama_warmup_startup_failed', { error: error?.message || String(error) });
++      });
+       imageWarmupManager.startStartupWarmup().catch((error) => {
+         baseLogger.warn('image_warmup_startup_failed', { error: error?.message || String(error) });
+       });
+@@ -345,5 +381,5 @@ module.exports = {
+   app,
+   startServer,
+   get server() { return server; },
+-  __test: { jobManager, imageWarmupManager, collectGenerationOptions, collectGenerationOptionsFromBody },
++  __test: { jobManager, imageWarmupManager, ollamaWarmupManager, collectGenerationOptions, collectGenerationOptionsFromBody },
+ };
+diff --git a/tests/test-ollama-warmup.js b/tests/test-ollama-warmup.js
+new file mode 100644
+index 0000000..9fee383
+--- /dev/null
++++ b/tests/test-ollama-warmup.js
+@@ -0,0 +1,112 @@
++const assert = require('node:assert/strict');
++const {
++  createOllamaWarmupManager,
++  buildOpenAiUrls,
++  resolveModelName,
++} = require('../ollama-warmup');
++
++async function main() {
++  assert.equal(resolveModelName('qwen2.5:3b'), 'qwen2.5:3b');
++  assert.equal(resolveModelName('auto'), '');
++  assert.equal(resolveModelName('.'), '');
++
++  assert.deepEqual(buildOpenAiUrls({
++    baseUrl: 'http://ollama:11434/v1/',
++    chatPath: '/chat/completions',
++  }), {
++    baseUrl: 'http://ollama:11434/v1',
++    chatUrl: 'http://ollama:11434/v1/chat/completions',
++    modelsUrl: 'http://ollama:11434/v1/models',
++  });
++
++  assert.deepEqual(buildOpenAiUrls({
++    baseUrl: 'http://llm-gateway:8080',
++    chatUrl: 'http://llm-gateway:8080/custom/chat',
++    modelsUrl: 'http://llm-gateway:8080/custom/models',
++  }), {
++    baseUrl: 'http://llm-gateway:8080',
++    chatUrl: 'http://llm-gateway:8080/custom/chat',
++    modelsUrl: 'http://llm-gateway:8080/custom/models',
++  });
++
++  let healthCalls = 0;
++  let warmupCalls = 0;
++
++  const manager = createOllamaWarmupManager({
++    config: {
++      llm: {
++        model: 'qwen2.5:3b',
++        warmup: { onStart: true, timeoutMs: 1000, maxTokens: 8 },
++      },
++    },
++    providerHealth: async () => {
++      healthCalls += 1;
++      return { ok: true, ready: true, models: ['qwen2.5:3b'] };
++    },
++    providerWarmup: async ({ mode, model }) => {
++      warmupCalls += 1;
++      await new Promise((resolve) => setTimeout(resolve, 15));
++      return { ok: true, warmed: true, durationMs: 15, mode, model: model || 'qwen2.5:3b' };
++    },
++  });
++
++  const startup = await manager.startStartupWarmup();
++  assert.equal(startup.ok, true);
++  assert.equal(startup.warmupDone, true);
++  assert.equal(manager.getState().warmupDone, true);
++  assert.equal(healthCalls, 1);
++  assert.equal(warmupCalls, 1);
++  assert.equal(manager.getState().providerReady, true);
++
++  let concurrentCalls = 0;
++  const concurrentManager = createOllamaWarmupManager({
++    config: { llm: { warmup: { onStart: true } } },
++    providerHealth: async () => ({ ok: true, ready: true }),
++    providerWarmup: async () => {
++      concurrentCalls += 1;
++      await new Promise((resolve) => setTimeout(resolve, 25));
++      return { ok: true, warmed: true, durationMs: 25 };
++    },
++  });
++
++  const [a, b] = await Promise.all([
++    concurrentManager.runWarmup({ mode: 'manual' }),
++    concurrentManager.runWarmup({ mode: 'manual' }),
++  ]);
++  assert.equal(a.ok, true);
++  assert.equal(b.ok, true);
++  assert.equal(concurrentCalls, 1);
++
++  const disabledManager = createOllamaWarmupManager({
++    config: { llm: { warmup: { onStart: false } } },
++    providerHealth: async () => ({ ok: true, ready: true }),
++    providerWarmup: async () => {
++      throw new Error('should not run');
++    },
++  });
++
++  const disabled = await disabledManager.startStartupWarmup();
++  assert.equal(disabled.ok, true);
++  assert.equal(disabled.skipped, true);
++  assert.equal(disabled.reason, 'disabled_by_config');
++
++  const failureManager = createOllamaWarmupManager({
++    config: { llm: { warmup: { onStart: true } } },
++    providerHealth: async () => ({ ok: true, ready: true }),
++    providerWarmup: async () => {
++      throw new Error('warmup failed intentionally');
++    },
++  });
++
++  const failed = await failureManager.runWarmup({ mode: 'manual' });
++  assert.equal(failed.ok, false);
++  assert.equal(failureManager.getState().warmupDone, false);
++  assert.match(failureManager.getState().lastError, /warmup failed intentionally/);
++
++  console.log('test-ollama-warmup: ok');
++}
++
++main().catch((error) => {
++  console.error(error);
++  process.exit(1);
++});

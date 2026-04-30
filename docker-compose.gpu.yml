@@ -1,0 +1,20 @@
+services:
+  image-service:
+    environment:
+      KANDINSKY_PROVIDER_MODE: kandinsky5
+      KANDINSKY_AUTO_WARMUP: ${KANDINSKY_AUTO_WARMUP:-true}
+      KANDINSKY_DEVICE: ${KANDINSKY_DEVICE:-cuda:0}
+      KANDINSKY_MODEL_CONFIG: ${KANDINSKY_MODEL_CONFIG:-configs/k5_lite_t2i_sft_hd.yaml}
+      KANDINSKY_WEIGHTS_MODE: ${KANDINSKY_WEIGHTS_MODE:-baked}
+      KANDINSKY_CACHE_DIR: ${KANDINSKY_CACHE_DIR:-/opt/kandinsky-cache}
+      HF_HOME: ${HF_HOME:-/opt/kandinsky-cache/hf}
+      PYTHONPATH: /opt/kandinsky-5:/srv/image-service
+    volumes:
+      - ./image_service_output:/srv/image-service-output
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

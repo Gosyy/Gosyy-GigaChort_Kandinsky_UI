@@ -1,0 +1,60 @@
+# Dependencies
+node_modules/
+.npm/
+.pnpm-store/
+
+# Python
+.venv/
+.venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Runtime data
+uploads/
+outputs/
+image_service_output/
+backups/
+
+# Diagnostics / generated audits
+restore-verify.json
+dependency-hygiene.json
+postgres-preflight.json
+llm-topology.json
+*_audit.json
+*_diagnostics.json
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Patch / reject leftovers
+*.orig
+*.rej
+
+# Archives
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+*.rar

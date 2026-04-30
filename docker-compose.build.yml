@@ -1,0 +1,56 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODEL_REPO: ${MODEL_REPO:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+        # PRELOAD_EMBEDDING_MODEL=true используйте только на online-машине сборки.
+        PRELOAD_EMBEDDING_MODEL: ${PRELOAD_EMBEDDING_MODEL:-false}
+        APP_PORT: ${APP_PORT:-8081}
+    image: ${APP_IMAGE_NAME:-gigaglavk/app:node20-py310-build}
+    container_name: gigaglavk_app_build
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: 8081
+      IMAGE_SERVER_URL: http://image-service:8091
+      RAG_EMBEDDING_MODEL: /app/models/paraphrase-multilingual-MiniLM-L12-v2
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./outputs:/app/outputs
+      - ./uploads:/app/uploads
+
+  image-service:
+    build:
+      context: .
+      dockerfile: image_service/Dockerfile
+      args:
+        KANDINSKY_RUNTIME_PROFILE: ${KANDINSKY_RUNTIME_PROFILE:-mock}
+        KANDINSKY_REPO_URL: ${KANDINSKY_REPO_URL:-https://github.com/kandinskylab/kandinsky-5.git}
+        KANDINSKY_REPO_REF: ${KANDINSKY_REPO_REF:-main}
+        KANDINSKY_REPO_DIR: ${KANDINSKY_REPO_DIR:-/opt/kandinsky-5}
+        KANDINSKY_CACHE_DIR: ${KANDINSKY_CACHE_DIR:-/opt/kandinsky-cache}
+        KANDINSKY_PRELOAD_ON_BUILD: ${KANDINSKY_PRELOAD_ON_BUILD:-false}
+        KANDINSKY_OFFLINE_RUNTIME: ${KANDINSKY_OFFLINE_RUNTIME:-true}
+    image: ${IMAGE_SERVICE_IMAGE_NAME:-gigaglavk/image-service:py310-build}
+    container_name: gigaglavk_image_service_build
+    restart: unless-stopped
+    env_file:
+      - image_service/.env
+    environment:
+      KANDINSKY_HOST: 0.0.0.0
+      KANDINSKY_PORT: 8091
+      KANDINSKY_PROVIDER_MODE: ${KANDINSKY_PROVIDER_MODE:-mock}
+      KANDINSKY_OUTPUT_DIR: /srv/image-service-output
+      KANDINSKY_AUTO_WARMUP: ${KANDINSKY_AUTO_WARMUP:-true}
+      KANDINSKY_MAX_CONCURRENCY: ${KANDINSKY_MAX_CONCURRENCY:-2}
+      KANDINSKY_WEIGHTS_MODE: ${KANDINSKY_WEIGHTS_MODE:-baked}
+      KANDINSKY_CACHE_DIR: ${KANDINSKY_CACHE_DIR:-/opt/kandinsky-cache}
+      HF_HOME: ${HF_HOME:-/opt/kandinsky-cache/hf}
+    ports:
+      - "8091:8091"
+    volumes:
+      - ./image_service_output:/srv/image-service-output

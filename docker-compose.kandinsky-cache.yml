@@ -1,0 +1,12 @@
+services:
+  image-service:
+    environment:
+      KANDINSKY_WEIGHTS_MODE: external-cache
+      KANDINSKY_CACHE_DIR: /opt/kandinsky-cache
+      HF_HOME: /opt/kandinsky-cache/hf
+    volumes:
+      - ./image_service_output:/srv/image-service-output
+      - kandinsky_cache:/opt/kandinsky-cache
+
+volumes:
+  kandinsky_cache:
