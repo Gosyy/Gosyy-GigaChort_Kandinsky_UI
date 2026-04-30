@@ -24,7 +24,7 @@ outputs/
 image_service_output/
 backups/
 
-# Diagnostics / generated audits
+# Generated local audit files
 restore-verify.json
 dependency-hygiene.json
 postgres-preflight.json
@@ -47,7 +47,7 @@ Thumbs.db
 *.swp
 *.swo
 
-# Patch / reject leftovers
+# Patch leftovers
 *.orig
 *.rej
 
